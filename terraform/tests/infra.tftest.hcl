@@ -1,4 +1,13 @@
 mock_provider "selectel" {
+  mock_resource "selectel_mks_nodegroup_v1" {
+    defaults = {
+      nodes = [
+        { hostname = "worker-a", id = "a", ip = "10.10.0.11" },
+        { hostname = "worker-b", id = "b", ip = "10.10.0.12" },
+      ]
+    }
+  }
+
   mock_data "selectel_compute_flavor_v2" {
     defaults = {
       name  = "GL21.8-32768-1GPU"
@@ -45,9 +54,23 @@ run "gpu_lab" {
   assert {
     condition = (
       helm_release.argocd.namespace == "argocd" &&
-      yamldecode(one(helm_release.argocd.values)).server.service.type == "ClusterIP"
+      yamldecode(one(helm_release.argocd.values)).global.networkPolicy.create &&
+      yamldecode(one(helm_release.argocd.values)).server.service.type == "NodePort" &&
+      openstack_lb_listener_v2.https.protocol_port == 443 &&
+      one(openstack_lb_listener_v2.https.allowed_cidrs) == "${local.admin_ipv4}/32" &&
+      length(openstack_lb_member_v2.gpu) == 2 &&
+      alltrue([for member in openstack_lb_member_v2.gpu : member.protocol_port == yamldecode(one(helm_release.argocd.values)).server.service.nodePortHttps])
     )
-    error_message = "Argo CD must stay internal."
+    error_message = "Expected a single-client HTTPS listener forwarding to both Argo CD NodePorts."
+  }
+
+  assert {
+    condition = (
+      selectel_mks_nodegroup_v1.gpu.keypair_name == selectel_compute_keypair_v2.gpu.name &&
+      !yamldecode(base64decode(selectel_mks_nodegroup_v1.gpu.user_data)).ssh_pwauth &&
+      strcontains(base64decode(selectel_mks_nodegroup_v1.gpu.user_data), "AuthenticationMethods publickey")
+    )
+    error_message = "Workers must require SSH public key authentication."
   }
 }
 

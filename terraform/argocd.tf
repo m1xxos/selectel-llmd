@@ -10,8 +10,14 @@ resource "helm_release" "argocd" {
   timeout          = 600
 
   values = [yamlencode({
+    global = {
+      networkPolicy = { create = true }
+    }
     server = {
-      service = { type = "ClusterIP" }
+      service = {
+        type          = "NodePort"
+        nodePortHttps = local.argocd_node_port
+      }
     }
   })]
 

@@ -10,3 +10,4 @@ crash*.log
 .env.*
 kubeconfig*
 *.pem
+/terraform/admin.ipv4

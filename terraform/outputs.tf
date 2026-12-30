@@ -10,3 +10,7 @@ output "kubeconfig" {
   value     = data.selectel_mks_kubeconfig_v1.llmd.raw_config
   sensitive = true
 }
+
+output "argocd_url" {
+  value = "https://${openstack_networking_floatingip_v2.argocd.address}"
+}
