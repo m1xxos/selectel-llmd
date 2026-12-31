@@ -29,15 +29,7 @@ At 69.52 RUB per worker-hour, five hours cost 695.20 RUB for compute alone. Allo
 
 ## Network and SSH
 
-Octavia listens on TCP 443 and passes TLS through to Envoy on NodePort 31443 on both private workers. The listener allows one IPv4 /32. The Envoy NodePort remains reachable from the private network. Keep the port in `argocd/infra/envoy/values.yaml` in sync with the deployed Octavia pool by running Terraform after any port change. The Kubernetes API remains public and uses client certificates.
-
-Save your trusted public IPv4 address in `terraform/admin.ipv4` (one address, no prefix). For example, from the repository root on the client machine, if the browser connects directly:
-
-```bash
-curl -4 --noproxy '*' -fsS https://api.ipify.org > terraform/admin.ipv4
-```
-
-Check the address before applying. A VPN, proxy or shared NAT can change who has access. When the address changes, update the file and run Terraform again. The file is ignored by Git. The ACL is stored in Terraform state.
+Octavia listens on TCP 443 and passes TLS through to Envoy on NodePort 31443 on both private workers. **The listener accepts connections from any source IP.** Review access controls before attaching routes. The Envoy NodePort remains reachable from the private network. Keep the port in `argocd/infra/envoy/values.yaml` in sync with the deployed Octavia pool by running Terraform after any port change. The Kubernetes API remains public and uses client certificates.
 
 Terraform registers `~/.ssh/id_rsa.pub` with Selectel. Set the path in `kubernetes.tf` to your own OpenSSH public key if needed. Keep the private key local. Workers have private IPs and cloud-init configures SSH for public keys only. Access requires a route to the subnet. The service account password below authenticates Terraform to Selectel. Argo CD has its own login.
 
@@ -84,7 +76,7 @@ terraform output -raw gateway_url
 terraform plan
 ```
 
-Check the listener ACL from both an allowed and a blocked address. Wait for both generated Applications to be Synced and Healthy. Check that the Envoy Service uses NodePort 31443. Expect HTTP 404 until an HTTPRoute is attached. After a worker replacement, run Terraform again to refresh the pool member IPs.
+Wait for both generated Applications to be Synced and Healthy. Check that the Envoy Service uses NodePort 31443. Expect HTTP 404 until an HTTPRoute is attached. After a worker replacement, run Terraform again to refresh the pool member IPs.
 
 ```bash
 kubectl -n llmd get secret gateway-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > gateway.pem

@@ -100,7 +100,6 @@ run "gpu_lab" {
       kubernetes_secret_v1.gateway_tls.metadata[0].name == "gateway-tls" &&
       one(tls_self_signed_cert.gateway.ip_addresses) == openstack_networking_floatingip_v2.gateway.address &&
       openstack_lb_listener_v2.https.protocol_port == 443 &&
-      one(openstack_lb_listener_v2.https.allowed_cidrs) == "${local.admin_ipv4}/32" &&
       length(openstack_lb_member_v2.gpu) == 2 &&
       alltrue([for member in openstack_lb_member_v2.gpu : member.protocol_port == local.gateway_node_port])
     )
