@@ -1,0 +1,31 @@
+victoria-metrics-k8s-stack:
+  fullnameOverride: vm
+  victoria-metrics-operator:
+    crds:
+      cleanup:
+        enabled: false
+    admissionWebhooks:
+      enabled: false
+  vmagent:
+    spec:
+      scrapeInterval: 60s
+      externalLabels:
+        cluster: selectel-llmd
+  vmsingle:
+    spec:
+      retentionPeriod: "1d"
+      storage: null
+  grafana:
+    enabled: true
+    service:
+      type: ClusterIP
+  kubeControllerManager:
+    enabled: false
+  kubeEtcd:
+    enabled: false
+  kubeScheduler:
+    enabled: false
+  kubeProxy:
+    enabled: false
+  coreDns:
+    enabled: false

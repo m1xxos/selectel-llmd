@@ -13,12 +13,6 @@ resource "helm_release" "argocd" {
     global = {
       networkPolicy = { create = true }
     }
-    server = {
-      service = {
-        type          = "NodePort"
-        nodePortHttps = local.argocd_node_port
-      }
-    }
   })]
 
   depends_on = [selectel_mks_nodegroup_v1.gpu]

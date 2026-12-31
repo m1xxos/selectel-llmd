@@ -11,6 +11,6 @@ output "kubeconfig" {
   sensitive = true
 }
 
-output "argocd_url" {
-  value = "https://${openstack_networking_floatingip_v2.argocd.address}"
+output "gateway_url" {
+  value = "https://${openstack_networking_floatingip_v2.gateway.address}"
 }

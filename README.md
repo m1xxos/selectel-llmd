@@ -4,7 +4,22 @@
   selectel-llmd
 </h1>
 
-A temporary Selectel Managed Kubernetes cluster for llm-d experiments. One Terraform root manages the project, private network, SNAT router, basic control plane, Cilium, two GPU workers and Argo CD. The Kubernetes API is public. Selectel MKS manages Cilium. Helm installs Argo CD and its NetworkPolicies, enforced by Cilium. OpenStack Octavia exposes Argo CD over HTTPS. No models or inference services are installed.
+A temporary Selectel Managed Kubernetes cluster for llm-d experiments. Terraform creates the project, private network, SNAT router, basic control plane, two GPU workers and Octavia. Selectel manages Cilium. No models or inference services are installed.
+
+## GitOps
+
+Terraform installs Argo CD with Helm. The Argo CD Terraform provider creates `argocd_application.root` through a temporary Kubernetes port forward using the MKS client certificate. The `root` Application watches `argocd/root/` on the public repository's `main` branch. Publish the manifests and charts there before applying Terraform. Changes to this branch can grant cluster-wide privileges.
+
+The root syncs the `infra` AppProject, then the `infra` ApplicationSet. Both generated Applications share the project and deploy separate Helm charts with pinned upstream dependencies. Argo CD creates namespaces, syncs changes, self-heals and prunes removed resources.
+
+| Application | Chart | Destination |
+| --- | --- | --- |
+| envoy | Envoy Gateway and Gateway API resources | envoy-gateway-system, llmd |
+| monitoring | VictoriaMetrics K8s Stack and Grafana | monitoring |
+
+Terraform creates the `llmd` namespace and its `gateway-tls` Secret with a self-signed certificate for the floating IP before syncing the root application. Envoy terminates TLS and accepts HTTPRoutes from `llmd` only. No routes are attached yet. Argo CD and Grafana use ClusterIP and local port forwarding.
+
+The provider reads the password from `argocd-initial-admin-secret` on each run. Changing the admin password or deleting that Secret requires updating provider authentication first, including for teardown. The port forward uses the authenticated MKS connection. Certificate verification is disabled only for the self-signed Argo CD endpoint inside the tunnel.
 
 ## Before you start
 
@@ -14,7 +29,7 @@ At 69.52 RUB per worker-hour, five hours cost 695.20 RUB for compute alone. Allo
 
 ## Network and SSH
 
-Octavia listens on TCP 443 and passes TLS through to NodePort 30443 on both private workers. The [listener ACL](https://docs.selectel.ru/cloud-servers/load-balancers/rules-and-policies/create-rule-tcp-udp/) allows one IPv4 /32. It covers the public load balancer only. Internal clients can still reach NodePorts directly. The Kubernetes API remains public and uses client certificates.
+Octavia listens on TCP 443 and passes TLS through to Envoy on NodePort 31443 on both private workers. The listener allows one IPv4 /32. The Envoy NodePort remains reachable from the private network. Keep the port in `argocd/infra/envoy/values.yaml` in sync with the deployed Octavia pool by running Terraform after any port change. The Kubernetes API remains public and uses client certificates.
 
 Save your trusted public IPv4 address in `terraform/admin.ipv4` (one address, no prefix). For example, from the repository root on the client machine, if the browser connects directly:
 
@@ -38,7 +53,7 @@ Use Terraform 1.10+ and kubectl. Start a clean shell without a preselected OpenS
 | AWS_ACCESS_KEY_ID | Yandex Object Storage access key |
 | AWS_SECRET_ACCESS_KEY | Yandex Object Storage secret key |
 
-Use the existing HomeLab bucket. On a fresh checkout, copy `yc.s3.tfbackend.example` to `yc.s3.tfbackend` inside `terraform/` and fill in only the bucket name. The object key is `selectel-llmd.tfstate`. Restrict access to state and saved plans because they contain Kubernetes client credentials. Run only one Terraform operation at a time.
+Use the existing HomeLab bucket. On a fresh checkout, copy `yc.s3.tfbackend.example` to `yc.s3.tfbackend` inside `terraform/` and fill in only the bucket name. The object key is `selectel-llmd.tfstate`. Restrict access to state and saved plans. They contain Kubernetes client credentials, the Argo CD initial admin password and the gateway TLS private key. Run only one Terraform operation at a time.
 
 ```bash
 cd terraform
@@ -61,11 +76,20 @@ kubectl get nodes
 kubectl get nodes -o 'custom-columns=NODE:.metadata.name,GPU:.status.allocatable.nvidia\.com/gpu'
 kubectl -n argocd get pods
 kubectl -n argocd get svc argocd-server -o wide
-terraform output -raw argocd_url
+kubectl -n argocd get applications,applicationsets,appprojects
+kubectl -n llmd get gateway llmd
+kubectl -n envoy-gateway-system get svc
+kubectl -n monitoring get pods
+terraform output -raw gateway_url
 terraform plan
 ```
 
-Check that the Octavia listener allows only the configured /32. Verify HTTPS from the allowed address and confirm a connection from another network fails. Argo CD starts with a self-signed certificate. Verify the certificate before sending credentials or use the tunnel below. After a worker replacement, run Terraform again to refresh the pool member IPs.
+Check the listener ACL from both an allowed and a blocked address. Wait for both generated Applications to be Synced and Healthy. Check that the Envoy Service uses NodePort 31443. Expect HTTP 404 until an HTTPRoute is attached. After a worker replacement, run Terraform again to refresh the pool member IPs.
+
+```bash
+kubectl -n llmd get secret gateway-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > gateway.pem
+curl --cacert gateway.pem -i "$(terraform output -raw gateway_url)"
+```
 
 On each worker, verify `sudo sshd -T | grep -E '^(authenticationmethods|passwordauthentication|kbdinteractiveauthentication) '` reports `publickey`, `no` and `no` respectively.
 
@@ -77,9 +101,19 @@ echo
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 ```
 
+## Monitoring
+
+The stack includes VMAgent, VMSingle, VMAlert, Alertmanager, node exporter, kube-state-metrics and Grafana. VMAgent scrapes every 60 seconds. VMSingle keeps up to one day of metrics on ephemeral storage. Replacing the pod discards its data. Run these commands in a separate terminal with the same kubeconfig and open [Grafana](http://localhost:3000) as `admin`.
+
+```bash
+kubectl -n monitoring get secret monitoring-grafana -o jsonpath='{.data.admin-password}' | base64 -d
+echo
+kubectl -n monitoring port-forward svc/monitoring-grafana 3000:80
+```
+
 ## Tear down
 
-Stop the tunnel. Keep the Kubernetes API accessible while Terraform removes Argo CD. This destroys the entire dedicated project. Check the Selectel console for remaining charges.
+Stop both tunnels. Keep Argo CD running while the root Application cascades deletion to its children during Terraform teardown. This destroys the entire dedicated project. Check the Selectel console for remaining charges.
 
 ```bash
 terraform destroy
@@ -91,3 +125,15 @@ unset KUBECONFIG
 ## Offline checks
 
 With the providers installed, run `terraform fmt -check -recursive` and `terraform test`. The tests use mock providers. For validation without credentials run `OS_DOMAIN_NAME=123456 OS_USERNAME=mock OS_PASSWORD=mock terraform validate`.
+
+
+To reproduce Argo CD rendering from the repository root, build dependencies and explicitly pass each values file. The monitoring override removes the upstream default 20 GiB PVC.
+
+```bash
+for app in envoy monitoring; do
+  helm dependency build "argocd/infra/$app"
+  helm lint "argocd/infra/$app" -f "argocd/infra/$app/values.yaml"
+done
+helm template envoy argocd/infra/envoy -n envoy-gateway-system -f argocd/infra/envoy/values.yaml --include-crds > /dev/null
+helm template monitoring argocd/infra/monitoring -n monitoring -f argocd/infra/monitoring/values.yaml --include-crds > /dev/null
+```

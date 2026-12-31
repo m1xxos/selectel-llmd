@@ -11,3 +11,4 @@ crash*.log
 kubeconfig*
 *.pem
 /terraform/admin.ipv4
+/argocd/infra/*/charts/

@@ -1,0 +1,61 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: infra
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+  - list:
+      elements:
+      - name: envoy
+        namespace: envoy-gateway-system
+      - name: monitoring
+        namespace: monitoring
+  template:
+    metadata:
+      name: '{{ .name }}'
+    spec:
+      project: infra
+      source:
+        repoURL: https://github.com/m1xxos/selectel-llmd.git
+        targetRevision: main
+        path: 'argocd/infra/{{ .name }}'
+        helm:
+          valueFiles:
+          - values.yaml
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .namespace }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+        - CreateNamespace=true
+        - ServerSideApply=true
+        - RespectIgnoreDifferences=true
+        retry:
+          limit: 5
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 2m
+  templatePatch: |
+    {{- if eq .name "monitoring" }}
+    spec:
+      ignoreDifferences:
+      - group: ""
+        kind: Secret
+        name: monitoring-grafana
+        jsonPointers:
+        - /data/admin-password
+      - group: apps
+        kind: Deployment
+        name: monitoring-grafana
+        jsonPointers:
+        - /spec/template/metadata/annotations/checksum~1secret
+    {{- end }}
