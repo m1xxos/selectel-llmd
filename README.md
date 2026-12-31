@@ -10,14 +10,15 @@ A temporary Selectel Managed Kubernetes cluster for llm-d experiments. Terraform
 
 Terraform installs Argo CD with Helm. The Argo CD Terraform provider creates `argocd_application.root` through a temporary Kubernetes port forward using the MKS client certificate. The `root` Application watches `argocd/root/` on the public repository's `main` branch. Publish the manifests and charts there before applying Terraform. Changes to this branch can grant cluster-wide privileges.
 
-The root syncs the `infra` AppProject, then the `infra` ApplicationSet. Both generated Applications share the project and deploy separate Helm charts with pinned upstream dependencies. Argo CD creates namespaces, syncs changes, self-heals and prunes removed resources.
+The root syncs the `infra` AppProject, then the `infra` ApplicationSet. The generated Applications share the project and deploy separate Helm charts with pinned upstream dependencies. Argo CD creates namespaces, syncs changes, self-heals and prunes removed resources.
 
 | Application | Chart | Destination |
 | --- | --- | --- |
+| cert-manager | cert-manager and its CRDs | cert-manager |
 | envoy | Envoy Gateway and Gateway API resources | envoy-gateway-system, llmd |
 | monitoring | VictoriaMetrics K8s Stack and Grafana | monitoring |
 
-Terraform creates the `llmd` namespace and its `gateway-tls` Secret with a self-signed certificate for the floating IP before syncing the root application. Envoy terminates TLS and accepts HTTPRoutes from `llmd` only. No routes are attached yet. Argo CD and Grafana use ClusterIP and local port forwarding.
+Terraform creates the `llmd` namespace. The cert-manager installation includes no Issuer or Certificate yet. The Envoy HTTPS listener needs the `gateway-tls` Secret in `llmd` before it can serve traffic. It accepts HTTPRoutes from `llmd` only. No routes are attached yet. Argo CD and Grafana use ClusterIP and local port forwarding.
 
 The provider reads the password from `argocd-initial-admin-secret` on each run. Changing the admin password or deleting that Secret requires updating provider authentication first, including for teardown. The port forward uses the authenticated MKS connection. Certificate verification is disabled only for the self-signed Argo CD endpoint inside the tunnel.
 
@@ -45,7 +46,7 @@ Use Terraform 1.10+ and kubectl. Start a clean shell without a preselected OpenS
 | AWS_ACCESS_KEY_ID | Yandex Object Storage access key |
 | AWS_SECRET_ACCESS_KEY | Yandex Object Storage secret key |
 
-Use the existing HomeLab bucket. On a fresh checkout, copy `yc.s3.tfbackend.example` to `yc.s3.tfbackend` inside `terraform/` and fill in only the bucket name. The object key is `selectel-llmd.tfstate`. Restrict access to state and saved plans. They contain Kubernetes client credentials, the Argo CD initial admin password and the gateway TLS private key. Run only one Terraform operation at a time.
+Use the existing HomeLab bucket. On a fresh checkout, copy `yc.s3.tfbackend.example` to `yc.s3.tfbackend` inside `terraform/` and fill in only the bucket name. The object key is `selectel-llmd.tfstate`. Restrict access to state and saved plans. They contain Kubernetes client credentials and the Argo CD initial admin password. Run only one Terraform operation at a time.
 
 ```bash
 cd terraform
@@ -69,6 +70,7 @@ kubectl get nodes -o 'custom-columns=NODE:.metadata.name,GPU:.status.allocatable
 kubectl -n argocd get pods
 kubectl -n argocd get svc argocd-server -o wide
 kubectl -n argocd get applications,applicationsets,appprojects
+kubectl -n cert-manager get pods
 kubectl -n llmd get gateway llmd
 kubectl -n envoy-gateway-system get svc
 kubectl -n monitoring get pods
@@ -76,12 +78,7 @@ terraform output -raw gateway_url
 terraform plan
 ```
 
-Wait for both generated Applications to be Synced and Healthy. Check that the Envoy Service uses NodePort 31443. Expect HTTP 404 until an HTTPRoute is attached. After a worker replacement, run Terraform again to refresh the pool member IPs.
-
-```bash
-kubectl -n llmd get secret gateway-tls -o jsonpath='{.data.tls\.crt}' | base64 -d > gateway.pem
-curl --cacert gateway.pem -i "$(terraform output -raw gateway_url)"
-```
+Check that the cert-manager controller, webhook and cainjector are ready. The Gateway may report unresolved certificate references until `llmd/gateway-tls` exists. After a worker replacement, run Terraform again to refresh the pool member IPs.
 
 On each worker, verify `sudo sshd -T | grep -E '^(authenticationmethods|passwordauthentication|kbdinteractiveauthentication) '` reports `publickey`, `no` and `no` respectively.
 
@@ -122,10 +119,11 @@ With the providers installed, run `terraform fmt -check -recursive` and `terrafo
 To reproduce Argo CD rendering from the repository root, build dependencies and explicitly pass each values file. The monitoring override removes the upstream default 20 GiB PVC.
 
 ```bash
-for app in envoy monitoring; do
+for app in cert-manager envoy monitoring; do
   helm dependency build "argocd/infra/$app"
   helm lint "argocd/infra/$app" -f "argocd/infra/$app/values.yaml"
 done
+helm template cert-manager argocd/infra/cert-manager -n cert-manager -f argocd/infra/cert-manager/values.yaml --include-crds > /dev/null
 helm template envoy argocd/infra/envoy -n envoy-gateway-system -f argocd/infra/envoy/values.yaml --include-crds > /dev/null
 helm template monitoring argocd/infra/monitoring -n monitoring -f argocd/infra/monitoring/values.yaml --include-crds > /dev/null
 ```

@@ -42,5 +42,5 @@ resource "argocd_application" "root" {
     }
   }
 
-  depends_on = [helm_release.argocd, kubernetes_secret_v1.gateway_tls]
+  depends_on = [helm_release.argocd, kubernetes_namespace_v1.llmd]
 }

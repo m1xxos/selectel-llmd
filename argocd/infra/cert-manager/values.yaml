@@ -1,0 +1,28 @@
+cert-manager:
+  crds:
+    enabled: true
+  global:
+    leaderElection:
+      namespace: cert-manager
+  extraArgs:
+  - --enable-certificate-owner-ref=true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  webhook:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        memory: 256Mi
+  cainjector:
+    resources:
+      requests:
+        cpu: 15m
+        memory: 160Mi
+      limits:
+        memory: 320Mi

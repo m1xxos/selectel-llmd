@@ -11,6 +11,8 @@ spec:
   generators:
   - list:
       elements:
+      - name: cert-manager
+        namespace: cert-manager
       - name: envoy
         namespace: envoy-gateway-system
       - name: monitoring
