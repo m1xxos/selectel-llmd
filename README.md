@@ -4,7 +4,7 @@
   selectel-llmd
 </h1>
 
-A temporary Selectel Managed Kubernetes cluster for llm-d experiments. Terraform creates the project, private network, SNAT router, basic control plane, two GPU workers and Octavia. Selectel manages Cilium. No models or inference services are installed.
+A temporary Selectel Managed Kubernetes cluster for llm-d experiments. Terraform creates the project, private network, SNAT router, basic control plane and two GPU workers. Selectel manages Cilium. No models or inference services are installed.
 
 ## GitOps
 
@@ -15,10 +15,10 @@ The root syncs the `infra` AppProject, then the `infra` ApplicationSet. The Git 
 | Application | Chart | Destination |
 | --- | --- | --- |
 | cert-manager | cert-manager and its CRDs | cert-manager |
-| envoy | Envoy Gateway and Gateway API resources | envoy, llmd |
+| envoy | Envoy Gateway and Gateway API resources | envoy |
 | monitoring | VictoriaMetrics K8s Stack and Grafana | monitoring |
 
-Terraform creates the `llmd` namespace. The cert-manager installation includes no Issuer or Certificate yet. The Envoy HTTPS listener needs the `gateway-tls` Secret in `llmd` before it can serve traffic. It accepts HTTPRoutes from `llmd` only. No routes are attached yet. Argo CD and Grafana use ClusterIP and local port forwarding.
+Argo CD creates the `envoy` namespace for the controller, EnvoyProxy and Gateway. The cert-manager installation includes no Issuer or Certificate yet. The Envoy HTTPS listener needs the `gateway-tls` Secret in `envoy` before it can serve traffic. It accepts HTTPRoutes from `envoy` only. No routes are attached yet. Argo CD and Grafana use ClusterIP and local port forwarding.
 
 The provider reads the password from `argocd-initial-admin-secret` on each run. Changing the admin password or deleting that Secret requires updating provider authentication first, including for teardown. The port forward uses the authenticated MKS connection. Certificate verification is disabled only for the self-signed Argo CD endpoint inside the tunnel.
 
@@ -30,7 +30,7 @@ At 69.52 RUB per worker-hour, five hours cost 695.20 RUB for compute alone. Allo
 
 ## Network and SSH
 
-Octavia listens on TCP 443 and passes TLS through to Envoy on NodePort 31443 on both private workers. **The listener accepts connections from any source IP.** Review access controls before attaching routes. The Envoy NodePort remains reachable from the private network. Keep the port in `argocd/infra/envoy/values.yaml` in sync with the deployed Octavia pool by running Terraform after any port change. The Kubernetes API remains public and uses client certificates.
+Envoy Gateway requests a Service of type `LoadBalancer` for the HTTPS listener on port 443. [Selectel MKS](https://docs.selectel.ru/managed-kubernetes/networks/about-networks/) provisions the load balancer and its public IP. **There is no source IP restriction.** Review access controls before attaching routes. The Kubernetes API remains public and uses client certificates.
 
 Terraform registers `~/.ssh/id_rsa.pub` with Selectel. Set the path in `kubernetes.tf` to your own OpenSSH public key if needed. Keep the private key local. Workers have private IPs and cloud-init configures SSH for public keys only. Access requires a route to the subnet. The service account password below authenticates Terraform to Selectel. Argo CD has its own login.
 
@@ -71,14 +71,13 @@ kubectl -n argocd get pods
 kubectl -n argocd get svc argocd-server -o wide
 kubectl -n argocd get applications,applicationsets,appprojects
 kubectl -n cert-manager get pods
-kubectl -n llmd get gateway llmd
+kubectl -n envoy get gateway llmd
 kubectl -n envoy get svc
 kubectl -n monitoring get pods
-terraform output -raw gateway_url
 terraform plan
 ```
 
-Check that the cert-manager controller, webhook and cainjector are ready. The Gateway may report unresolved certificate references until `llmd/gateway-tls` exists. After a worker replacement, run Terraform again to refresh the pool member IPs.
+Check that the cert-manager controller, webhook and cainjector are ready. The Gateway may report unresolved certificate references until `envoy/gateway-tls` exists. Read the public address from the EXTERNAL-IP column of the Envoy LoadBalancer Service. Recreating the Service can change the address.
 
 On each worker, verify `sudo sshd -T | grep -E '^(authenticationmethods|passwordauthentication|kbdinteractiveauthentication) '` reports `publickey`, `no` and `no` respectively.
 

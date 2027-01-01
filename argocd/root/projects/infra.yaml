@@ -12,8 +12,6 @@ spec:
   - server: https://kubernetes.default.svc
     namespace: envoy
   - server: https://kubernetes.default.svc
-    namespace: llmd
-  - server: https://kubernetes.default.svc
     namespace: monitoring
   clusterResourceWhitelist:
   - group: ""
