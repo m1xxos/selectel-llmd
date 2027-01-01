@@ -10,12 +10,12 @@ A temporary Selectel Managed Kubernetes cluster for llm-d experiments. Terraform
 
 Terraform installs Argo CD with Helm. The Argo CD Terraform provider creates `argocd_application.root` through a temporary Kubernetes port forward using the MKS client certificate. The `root` Application watches `argocd/root/` on the public repository's `main` branch. Publish the manifests and charts there before applying Terraform. Changes to this branch can grant cluster-wide privileges.
 
-The root syncs the `infra` AppProject, then the `infra` ApplicationSet. The generated Applications share the project and deploy separate Helm charts with pinned upstream dependencies. Argo CD creates namespaces, syncs changes, self-heals and prunes removed resources.
+The root syncs the `infra` AppProject, then the `infra` ApplicationSet. The Git directory generator reads each immediate subdirectory of `argocd/infra/` on `main`. Its basename is both the Application name and destination namespace. Each directory must contain a Helm chart and `values.yaml`. Allow new namespaces in `argocd/root/projects/infra.yaml` before adding charts. Argo CD creates namespaces, syncs changes, self-heals and prunes removed resources.
 
 | Application | Chart | Destination |
 | --- | --- | --- |
 | cert-manager | cert-manager and its CRDs | cert-manager |
-| envoy | Envoy Gateway and Gateway API resources | envoy-gateway-system, llmd |
+| envoy | Envoy Gateway and Gateway API resources | envoy, llmd |
 | monitoring | VictoriaMetrics K8s Stack and Grafana | monitoring |
 
 Terraform creates the `llmd` namespace. The cert-manager installation includes no Issuer or Certificate yet. The Envoy HTTPS listener needs the `gateway-tls` Secret in `llmd` before it can serve traffic. It accepts HTTPRoutes from `llmd` only. No routes are attached yet. Argo CD and Grafana use ClusterIP and local port forwarding.
@@ -72,7 +72,7 @@ kubectl -n argocd get svc argocd-server -o wide
 kubectl -n argocd get applications,applicationsets,appprojects
 kubectl -n cert-manager get pods
 kubectl -n llmd get gateway llmd
-kubectl -n envoy-gateway-system get svc
+kubectl -n envoy get svc
 kubectl -n monitoring get pods
 terraform output -raw gateway_url
 terraform plan
@@ -124,6 +124,6 @@ for app in cert-manager envoy monitoring; do
   helm lint "argocd/infra/$app" -f "argocd/infra/$app/values.yaml"
 done
 helm template cert-manager argocd/infra/cert-manager -n cert-manager -f argocd/infra/cert-manager/values.yaml --include-crds > /dev/null
-helm template envoy argocd/infra/envoy -n envoy-gateway-system -f argocd/infra/envoy/values.yaml --include-crds > /dev/null
+helm template envoy argocd/infra/envoy -n envoy -f argocd/infra/envoy/values.yaml --include-crds > /dev/null
 helm template monitoring argocd/infra/monitoring -n monitoring -f argocd/infra/monitoring/values.yaml --include-crds > /dev/null
 ```
