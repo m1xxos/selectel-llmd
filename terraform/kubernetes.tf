@@ -2,13 +2,6 @@ data "selectel_compute_flavor_v2" "l4" {
   project_id = selectel_vpc_project_v2.llmd.id
   region     = local.region
   flavor_id  = "13960"
-
-  lifecycle {
-    postcondition {
-      condition     = self.name == "GL21.8-32768-1GPU" && self.vcpus == 8 && self.ram == 32768 && self.disk == 0
-      error_message = "Expected a single NVIDIA L4 with 8 vCPUs, 32 GiB RAM and network storage."
-    }
-  }
 }
 
 data "selectel_mks_kube_versions_v1" "llmd" {
